@@ -1,6 +1,17 @@
 # skill_embed
 
-Ship agent skills with a Ruby command. Include each `skills/<name>/SKILL.md` and its resources in the gemspec. Call the installer before parsing the command's other arguments.
+Ship agent skills with a Ruby command. Requires Ruby 3.3 or newer and has no runtime gem dependencies.
+
+## Set up your command
+
+Add the dependency to your command's gemspec and package each `skills/<name>/SKILL.md` with its resources.
+
+```ruby
+spec.add_dependency "skill_embed", "~> 0.1.0"
+spec.files += Dir["skills/**/*"].select { |path| File.file?(path) }
+```
+
+Call the installer from your executable in `exe/` before parsing the command's other arguments.
 
 ```ruby
 require "skill_embed"
@@ -22,4 +33,8 @@ examplelint skill uninstall --dir ./custom/skills example-skill
 
 Project installs use the nearest `.agents` or `.claude` directory up to the repository root. With no markers they use the repository root, or the working directory outside a repository. Agent detection defaults to all agents if none are found. Use `skill help` to see the available agents.
 
-The manifest and digest format follow [go-skill-embed](https://github.com/mpyw/go-skill-embed/tree/9b14cbff102e). Run `ruby test/test_skill_embed.rb` to check compatibility.
+The manifest and digest format follow [go-skill-embed](https://github.com/mpyw/go-skill-embed/tree/9b14cbff102e). Run `bundle install` and `bundle exec rake` in this repository to check compatibility.
+
+## Releases
+
+Configure RubyGems Trusted Publishing for `ydah/skill_embed`, workflow `release.yml` and environment `rubygems`. The release workflow verifies that the `vX.Y.Z` tag matches the gemspec and runs the tests before publishing.
