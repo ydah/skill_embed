@@ -11,6 +11,12 @@ module SkillEmbed
   def self.intercept(argv, dir, tool_name:, version:, command_name: "skill", **options)
     return unless argv.first == command_name
 
-    Installer.new(SkillSet.from_dir(dir), tool_name:, version:, command_name:, **options).intercept(argv)
+    begin
+      skills = SkillSet.from_dir(dir)
+    rescue ArgumentError, SystemCallError => e
+      warn "#{tool_name}: cannot load the embedded skills: #{e.message}"
+      return 1
+    end
+    Installer.new(skills, tool_name:, version:, command_name:, **options).intercept(argv)
   end
 end

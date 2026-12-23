@@ -308,6 +308,9 @@ class SkillEmbedTest < Minitest::Test
     assert_includes custom("check"), "up-to-date"
     assert_equal ["up-to-date"], JSON.parse(custom("list", "--json")).map { |r| r["state"] }
     custom("install", "--json", status: 1)
+    assert_match(/up-to-date\t.+\tv1$/, custom("list"))
+    assert_equal ["v1"], JSON.parse(custom("list", "--json")).map { |r| r["installed_version"] }
+    assert_nil row.fetch("installed_version")
     File.binwrite(File.join(@copy, "a.md"), "edited")
     assert_includes custom("check", status: 1), "modified"
   end
@@ -363,6 +366,26 @@ class SkillEmbedTest < Minitest::Test
     end
     backup = err[/your old copy is kept at (.+)\)/, 1]
     assert_equal DIGEST, SkillEmbed::SkillSet.digest_dir(backup)
+  end
+
+  def test_failure_does_not_stop_other_destinations
+    skip "no POSIX permissions" if Gem.win_platform? || Process.uid.zero?
+
+    Dir.mkdir(File.join(@root, ".git"))
+    locked = File.join(@root, ".agents")
+    Dir.mkdir(locked, 0o555)
+    Dir.chdir(@root) do
+      _, err = capture_io { assert_equal 1, installer.intercept(%w[skill install --agent all]) }
+      assert_includes err, "Permission denied"
+      assert_path_exists ".claude/skills/probe-skill"
+    end
+  end
+
+  def test_missing_package_files_are_reported
+    _, err = capture_io do
+      assert_equal 1, SkillEmbed.intercept(%w[skill list], File.join(@root, "absent"), tool_name: "examplelint", version: "v1")
+    end
+    assert_match(/\Aexamplelint: cannot load the embedded skills: /, err)
   end
 
   def test_command_name

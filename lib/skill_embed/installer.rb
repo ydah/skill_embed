@@ -4,7 +4,7 @@ require "optparse"
 
 module SkillEmbed
   class Installer
-    Status = Data.define(:name, :state, :path)
+    Status = Data.define(:name, :state, :path, :version)
 
     PROTECTED = {
       "modified" => "has local changes, use --force",
@@ -84,7 +84,7 @@ module SkillEmbed
     def apply(rows, install, force, dry_run)
       require "fileutils"
       require "tmpdir"
-      blocked = false
+      blocked = failed = false
       rows.each do |row|
         action, reason = action_for(row.state, install, force)
         blocked = true if action == "skipped" && PROTECTED.key?(row.state)
@@ -95,8 +95,11 @@ module SkillEmbed
           end
         end
         puts "#{dry_run ? 'would be ' : ''}#{action}\t#{row.name}\t#{row.path}#{reason && " (#{reason})"}"
+      rescue SystemCallError, IOError => e
+        failed = true
+        warn "#{@tool}: #{row.name}: #{e.message}"
       end
-      blocked && install ? 1 : 0
+      failed || (blocked && install) ? 1 : 0
     end
 
     def show(name = nil, file = "SKILL.md", *extra)
@@ -143,7 +146,8 @@ module SkillEmbed
     def print_json(rows)
       require "json"
       puts JSON.pretty_generate(rows.map { |row|
-        {name: row.name, state: row.state, path: row.path, description: @skills[row.name]&.description}
+        {name: row.name, state: row.state, path: row.path, installed_version: row.version,
+         description: @skills[row.name]&.description}
       })
     end
 
@@ -155,8 +159,8 @@ module SkillEmbed
         puts name
         puts "  #{summary(skill)}" if skill.description
       end
-      puts "\nSKILL\tSTATE\tPATH"
-      rows.each { |row| puts [row.name, row.state, row.path].join("\t") }
+      puts "\nSKILL\tSTATE\tPATH\tVERSION"
+      rows.each { |row| puts [row.name, row.state, row.path, row.version].compact.join("\t") }
     end
 
     def summary(skill)
@@ -167,10 +171,7 @@ module SkillEmbed
     def statuses(targets, names)
       selected = names.empty? ? @skills.keys : names & @skills.keys
       rows = targets.dirs.flat_map do |dir|
-        current = selected.map do |name|
-          path = File.join(dir, name)
-          Status.new(name, state(path, @skills.fetch(name)), path)
-        end
+        current = selected.map { |name| status(name, File.join(dir, name), @skills.fetch(name)) }
         next current unless File.directory?(dir)
 
         Dir.children(dir, encoding: Encoding::UTF_8).sort.each do |name|
@@ -179,10 +180,11 @@ module SkillEmbed
 
           path = File.join(dir, name)
           next if File.symlink?(path) || !File.directory?(path)
-          next unless state(path, nil) == "orphaned"
+          orphan = status(name, path, nil)
+          next unless orphan.state == "orphaned"
           next if @skills.any? { |key, _| File.identical?(path, File.join(dir, key)) }
 
-          current << Status.new(name, "orphaned", path)
+          current << orphan
         end
         current
       end
@@ -192,10 +194,14 @@ module SkillEmbed
       rows
     end
 
-    def state(path, skill)
-      return "missing" unless File.exist?(path)
+    def status(name, path, skill)
+      stamp = File.exist?(path) ? recorded_stamp(path) : {}
+      version = stamp["x-embedded-version"].to_s.dup.force_encoding(Encoding::UTF_8).scrub
+      Status.new(name, state(path, skill, stamp["x-embedded-digest"]), path, version.empty? ? nil : version)
+    end
 
-      recorded = recorded_digest(path)
+    def state(path, skill, recorded)
+      return "missing" unless File.exist?(path)
       return "foreign" unless recorded
 
       modes_match = true
@@ -210,13 +216,15 @@ module SkillEmbed
       "foreign"
     end
 
-    def recorded_digest(path)
+    # Empty unless this tool wrote the copy and recorded its digest.
+    def recorded_stamp(path)
       manifest = File.join(path, "SKILL.md")
-      return unless File.file?(manifest) && !File.symlink?(manifest)
+      return {} unless File.file?(manifest) && !File.symlink?(manifest)
 
       fields = Manifest.new(File.binread(manifest)).fields
-      digest = fields["x-embedded-digest"]
-      digest if fields["x-embedded-by"] == @tool.b && !digest.to_s.empty?
+      fields["x-embedded-by"] == @tool.b && !fields["x-embedded-digest"].to_s.empty? ? fields : {}
+    rescue SystemCallError
+      {}
     end
 
     def action_for(state, install, force)
