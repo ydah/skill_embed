@@ -11,6 +11,8 @@ spec.add_dependency "skill_embed", "~> 0.1.0"
 spec.files += Dir["skills/**/*"].select { |path| File.file?(path) }
 ```
 
+This pattern leaves out files whose names start with a dot. If a skill needs them, use `Dir.glob("skills/**/*", File::FNM_DOTMATCH)` instead.
+
 Call the installer from your executable in `exe/` before parsing the command's other arguments.
 
 ```ruby
