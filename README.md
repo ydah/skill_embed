@@ -45,7 +45,7 @@ examplelint skill show example-skill references/usage.md
 
 Project installs use the nearest `.agents` or `.claude` directory up to the repository root. With no markers they use the repository root, or the working directory outside a repository. Agent detection defaults to all agents if none are found. Use `skill help` to see the available agents.
 
-The manifest and digest format follow [go-skill-embed](https://github.com/mpyw/go-skill-embed/tree/9b14cbff102e). CI installs, lists and removes generated skills with both implementations and compares the results. To run that check, install Go and run `(cd compat && go build -o compat .) && ruby compat/compare.rb`.
+The manifest and digest format follow [go-skill-embed](https://github.com/mpyw/go-skill-embed/tree/9b14cbff102e). Run `bundle install` and `bundle exec rake` in this repository to check compatibility.
 
 ## Releases
 

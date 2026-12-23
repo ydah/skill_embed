@@ -7,4 +7,3 @@
 /vendor/bundle/
 Gemfile.lock
 *.gem
-/compat/compat
