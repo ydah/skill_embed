@@ -22,6 +22,8 @@ exit status if status
 
 `intercept` returns `nil` without reading the skills unless the first argument is `skill`. Pass `command_name:` to use another word, for example when `skill` could be a file name in your command. Your own help does not list this command, so mention it there.
 
+To catch an invalid skill before release, call `SkillEmbed::SkillSet.from_dir("skills")` in your tests. It raises an error that names the problem.
+
 Use a stable, unique tool name. A full install removes unmodified skills that this tool previously installed and no longer ships. A named install limits changes to the selected skills. Edited or foreign skills require `--force`. Try `--dry-run` first.
 
 ```sh
@@ -43,7 +45,7 @@ examplelint skill show example-skill references/usage.md
 
 Project installs use the nearest `.agents` or `.claude` directory up to the repository root. With no markers they use the repository root, or the working directory outside a repository. Agent detection defaults to all agents if none are found. Use `skill help` to see the available agents.
 
-The manifest and digest format follow [go-skill-embed](https://github.com/mpyw/go-skill-embed/tree/9b14cbff102e). Run `bundle install` and `bundle exec rake` in this repository to check compatibility.
+The manifest and digest format follow [go-skill-embed](https://github.com/mpyw/go-skill-embed/tree/9b14cbff102e). CI installs, lists and removes generated skills with both implementations and compares the results. To run that check, install Go and run `(cd compat && go build -o compat .) && ruby compat/compare.rb`.
 
 ## Releases
 
