@@ -17,31 +17,14 @@ module SkillEmbed
       raise ArgumentError, "unknown scope #{scope.inspect}" unless %w[user project].include?(scope)
       raise ArgumentError, "empty directory" if dir == ""
 
-      selectors = agents.empty? ? ["detected"] : agents.flat_map { |a| a.split(",").map(&:strip) }.reject(&:empty?)
-      unknown = selectors - USER_DIRS.keys - %w[all detected]
-      raise ArgumentError, "unknown agent #{unknown.first.inspect}" unless unknown.empty?
-      raise ArgumentError, "no agent selected" if selectors.empty?
-
+      selectors = parse_agents(agents)
       if dir
         @dirs = [File.expand_path(dir, Dir.pwd.force_encoding(Encoding::UTF_8))]
         return
       end
 
       @root = project_root if scope == "project"
-      locations = USER_DIRS.keys.to_h { |name| [name, location(name)] }
-      selected = selectors.flat_map do |selector|
-        case selector
-        when "all" then locations.values
-        when "detected" then locations.values.select { |path| File.directory?(path) }
-        else locations.fetch(selector)
-        end
-      end
-      selected = locations.values if selected.empty?
-      @dirs = selected.map { |path| File.join(path, "skills") }.uniq do |path|
-        resolve(path)
-      rescue SystemCallError
-        path # A dangling link must not block the other destinations.
-      end
+      @dirs = distinct(select(selectors).map { |path| File.join(path, "skills") })
       @dirs.each { |path| check_path(path) } if @root
     end
 
@@ -52,14 +35,44 @@ module SkillEmbed
 
     private
 
+    def parse_agents(agents)
+      selectors = agents.empty? ? ["detected"] : agents.flat_map { |a| a.split(",").map(&:strip) }.reject(&:empty?)
+      unknown = selectors - USER_DIRS.keys - %w[all detected]
+      raise ArgumentError, "unknown agent #{unknown.first.inspect}" unless unknown.empty?
+      raise ArgumentError, "no agent selected" if selectors.empty?
+
+      selectors
+    end
+
+    def select(selectors)
+      locations = USER_DIRS.keys.to_h { |name| [name, location(name)] }
+      selected = selectors.flat_map do |selector|
+        case selector
+        when "all" then locations.values
+        when "detected" then locations.values.select { |path| File.directory?(path) }
+        else locations.fetch(selector)
+        end
+      end
+      selected.empty? ? locations.values : selected
+    end
+
+    def distinct(paths)
+      paths.uniq do |path|
+        resolve(path)
+      rescue SystemCallError
+        path # A dangling link must not block the other destinations.
+      end
+    end
+
     def location(name)
       return File.join(@root, name == "claude-code" ? ".claude" : ".agents") if @root
 
-      if name == "claude-code"
-        config = ENV["CLAUDE_CONFIG_DIR"].to_s.strip.split(File::PATH_SEPARATOR).first
-        return File.expand_path(config) if config && !config.empty?
-      end
-      File.join(Dir.home, USER_DIRS.fetch(name))
+      (claude_config_dir if name == "claude-code") || File.join(Dir.home, USER_DIRS.fetch(name))
+    end
+
+    def claude_config_dir
+      config = ENV["CLAUDE_CONFIG_DIR"].to_s.strip.split(File::PATH_SEPARATOR).first
+      File.expand_path(config) if config && !config.empty?
     end
 
     def project_root

@@ -25,55 +25,15 @@ module SkillEmbed
     def intercept(argv)
       return unless argv.first == @command
 
-      _, command, *args = argv.map { |arg| arg.dup.force_encoding(Encoding::UTF_8) }
+      command, *args = argv.drop(1).map { |arg| arg.dup.force_encoding(Encoding::UTF_8) }
       raise ArgumentError, "argument is not UTF-8" unless [command, *args].compact.all?(&:valid_encoding?)
 
-      options = {agents: []}
-      dry_run = force = json = false
-      parser = OptionParser.new do |opts|
-        opts.require_exact = true
-        opts.banner = "Usage: #{@tool} #{@command} {install|uninstall|list|check|diff} [options] [skill...]\n" \
-                      "       #{@tool} #{@command} show <skill> [file]"
-        opts.separator "Install also removes unmodified skills no longer shipped by #{@tool}."
-        opts.separator "Check fails unless every skill is up to date. Diff lists the files a forced install would change."
-        opts.separator "Show prints an embedded file, SKILL.md by default."
-        opts.on("--agent AGENT", "Repeatable, comma-separated. Default: detected",
-                [*Targets::USER_DIRS.keys, "all", "detected"].join(", ")) { |a| options[:agents] << a }
-        opts.on("--scope SCOPE", "project (default) or user") { |s| options[:scope] = s }
-        opts.on("--dir DIR", "Override the destination directory") { |d| options[:dir] = d }
-        opts.on("--dry-run", "Show actions without writing") { dry_run = true }
-        opts.on("-f", "--force", "Replace or remove modified and foreign copies") { force = true }
-        opts.on("--json", "Print list or check results as JSON") { json = true }
-        opts.on("-h", "--help", "Show this help") { command = "help" }
-      end
+      flags = {agents: []}
+      parser = option_parser(flags)
       parser.parse!(args)
-      case command
-      when nil, "help", "-h", "--help"
-        puts parser, "Embedded skills:"
-        @skills.each_value { |skill| puts "  #{skill.name}  #{summary(skill)}".rstrip }
-        return 0
-      when "show"
-        return show(*args)
-      when "list", "ls", "check", "diff", "install", "remove", "uninstall"
-        raise ArgumentError, "--json needs list or check" if json && !%w[list ls check].include?(command)
+      return help(parser) if flags[:help]
 
-        targets = Targets.new(**options)
-      else
-        raise ArgumentError, "unknown #{@command} subcommand #{command.inspect}"
-      end
-
-      rows = statuses(targets, args)
-      puts "Project root: #{targets.root}\n\n" if targets.root && !json
-      case command
-      when "list", "ls", "check"
-        json ? print_json(rows) : list(rows)
-        command == "check" && rows.any? { |row| row.state != "up-to-date" } ? 1 : 0
-      when "diff"
-        rows.each { |row| diff(row) }
-        0
-      else
-        apply(rows, command == "install", force, dry_run)
-      end
+      run(command, args, flags, parser)
     rescue OptionParser::ParseError, ArgumentError, SystemCallError, IOError => e
       warn "#{@tool}: #{e.message}"
       1
@@ -81,25 +41,51 @@ module SkillEmbed
 
     private
 
-    def apply(rows, install, force, dry_run)
-      require "fileutils"
-      require "tmpdir"
-      blocked = failed = false
-      rows.each do |row|
-        action, reason = action_for(row.state, install, force)
-        blocked = true if action == "skipped" && PROTECTED.key?(row.state)
-        unless dry_run
-          case action
-          when "removed" then FileUtils.remove_entry(row.path)
-          when "installed", "updated" then write(@skills.fetch(row.name), row.path)
-          end
-        end
-        puts "#{dry_run ? 'would be ' : ''}#{action}\t#{row.name}\t#{row.path}#{reason && " (#{reason})"}"
-      rescue SystemCallError, IOError => e
-        failed = true
-        warn "#{@tool}: #{row.name}: #{e.message}"
+    def option_parser(flags)
+      OptionParser.new do |opts|
+        opts.require_exact = true
+        opts.banner = "Usage: #{@tool} #{@command} {install|uninstall|list|check|diff} [options] [skill...]\n" \
+                      "       #{@tool} #{@command} show <skill> [file]"
+        opts.separator "Install also removes unmodified skills no longer shipped by #{@tool}."
+        opts.separator "Check fails unless every skill is up to date. Diff lists the files a forced install would change."
+        opts.separator "Show prints an embedded file, SKILL.md by default."
+        opts.on("--agent AGENT", "Repeatable, comma-separated. Default: detected",
+                [*Targets::USER_DIRS.keys, "all", "detected"].join(", ")) { |a| flags[:agents] << a }
+        opts.on("--scope SCOPE", "project (default) or user") { |s| flags[:scope] = s }
+        opts.on("--dir DIR", "Override the destination directory") { |d| flags[:dir] = d }
+        opts.on("--dry-run", "Show actions without writing") { flags[:dry_run] = true }
+        opts.on("-f", "--force", "Replace or remove modified and foreign copies") { flags[:force] = true }
+        opts.on("--json", "Print list or check results as JSON") { flags[:json] = true }
+        opts.on("-h", "--help", "Show this help") { flags[:help] = true }
       end
-      failed || (blocked && install) ? 1 : 0
+    end
+
+    def run(command, args, flags, parser)
+      case command
+      when nil, "help", "-h", "--help" then help(parser)
+      when "show" then show(*args)
+      when "list", "ls"
+        list(args, flags)
+        0
+      when "check"
+        list(args, flags).all? { |row| row.state == "up-to-date" } ? 0 : 1
+      when "diff" then diff(args, flags)
+      when "install" then apply(args, flags, install: true)
+      when "remove", "uninstall" then apply(args, flags, install: false)
+      else raise ArgumentError, "unknown #{@command} subcommand #{command.inspect}"
+      end
+    end
+
+    def help(parser)
+      puts parser, "Embedded skills:"
+      @skills.each_value { |skill| puts "  #{skill.name}  #{summary(skill)}".rstrip }
+      0
+    end
+
+    def list(names, flags)
+      rows = survey(names, flags)
+      flags[:json] ? print_json(rows) : print_table(rows)
+      rows
     end
 
     def show(name = nil, file = "SKILL.md", *extra)
@@ -112,7 +98,13 @@ module SkillEmbed
       0
     end
 
-    def diff(row)
+    def diff(names, flags)
+      reject_json(flags)
+      survey(names, flags).each { |row| diff_row(row) }
+      0
+    end
+
+    def diff_row(row)
       puts [row.name, row.state, row.path].join("\t")
       shipped = @skills[row.name]&.files || {}
       installed = {}
@@ -124,15 +116,18 @@ module SkillEmbed
         end
       end
       (shipped.keys | installed.keys).sort_by(&:b).each do |file|
-        change = if !installed.key?(file) then "add"
-                 elsif !shipped.key?(file) then "delete"
-                 elsif content(file, shipped[file]) != content(file, installed[file]) then "update"
-                 elsif wrong_mode.include?(file) then "chmod"
-                 end
+        change = change_for(file, shipped[file], installed[file]) || ("chmod" if wrong_mode.include?(file))
         puts "  #{change}\t#{file}" if change
       end
     rescue SystemCallError, ArgumentError => e
       puts "  unreadable\t#{e.message}"
+    end
+
+    def change_for(file, shipped, installed)
+      return "add" unless installed
+      return "delete" unless shipped
+
+      "update" if content(file, shipped) != content(file, installed)
     end
 
     def content(file, data)
@@ -143,6 +138,36 @@ module SkillEmbed
       Gem.win_platform? || @executable.call(file, data) == (stat.mode & 0o111).positive?
     end
 
+    def apply(names, flags, install:)
+      reject_json(flags)
+      rows = survey(names, flags)
+      require "fileutils"
+      require "tmpdir"
+      outcomes = rows.map { |row| apply_row(row, flags, install) }
+      outcomes.include?(:failed) || (install && outcomes.include?(:blocked)) ? 1 : 0
+    end
+
+    def apply_row(row, flags, install)
+      action, reason = action_for(row.state, install, flags[:force])
+      perform(action, row) unless flags[:dry_run]
+      puts "#{flags[:dry_run] ? 'would be ' : ''}#{action}\t#{row.name}\t#{row.path}#{reason && " (#{reason})"}"
+      :blocked if action == "skipped" && PROTECTED.key?(row.state)
+    rescue SystemCallError, IOError => e
+      warn "#{@tool}: #{row.name}: #{e.message}"
+      :failed
+    end
+
+    def perform(action, row)
+      case action
+      when "removed" then FileUtils.remove_entry(row.path)
+      when "installed", "updated" then write(@skills.fetch(row.name), row.path)
+      end
+    end
+
+    def reject_json(flags)
+      raise ArgumentError, "--json needs list or check" if flags[:json]
+    end
+
     def print_json(rows)
       require "json"
       puts JSON.pretty_generate(rows.map { |row|
@@ -151,7 +176,7 @@ module SkillEmbed
       })
     end
 
-    def list(rows)
+    def print_table(rows)
       rows.map(&:name).uniq.each do |name|
         skill = @skills[name]
         next unless skill
@@ -168,30 +193,38 @@ module SkillEmbed
       text.length > 100 ? "#{text[0, 97]}..." : text
     end
 
-    def statuses(targets, names)
-      selected = names.empty? ? @skills.keys : names & @skills.keys
-      rows = targets.dirs.flat_map do |dir|
-        current = selected.map { |name| status(name, File.join(dir, name), @skills.fetch(name)) }
-        next current unless File.directory?(dir)
-
-        Dir.children(dir, encoding: Encoding::UTF_8).sort.each do |name|
-          next if name.start_with?(".") || @skills.key?(name)
-          next unless names.empty? || names.include?(name)
-
-          path = File.join(dir, name)
-          next if File.symlink?(path) || !File.directory?(path)
-          orphan = status(name, path, nil)
-          next unless orphan.state == "orphaned"
-          next if @skills.any? { |key, _| File.identical?(path, File.join(dir, key)) }
-
-          current << orphan
-        end
-        current
-      end
+    def survey(names, flags)
+      targets = Targets.new(**flags.slice(:agents, :scope, :dir))
+      rows = targets.dirs.flat_map { |dir| shipped_rows(dir, names) + orphaned_rows(dir, names) }
       unknown = names - rows.map(&:name)
       raise ArgumentError, "unknown skill #{unknown.first.inspect}" unless unknown.empty?
 
+      puts "Project root: #{targets.root}\n\n" if targets.root && !flags[:json]
       rows
+    end
+
+    def shipped_rows(dir, names)
+      selected = names.empty? ? @skills.keys : names & @skills.keys
+      selected.map { |name| status(name, File.join(dir, name), @skills.fetch(name)) }
+    end
+
+    def orphaned_rows(dir, names)
+      return [] unless File.directory?(dir)
+
+      candidates = Dir.children(dir, encoding: Encoding::UTF_8).sort.reject { |name| name.start_with?(".") } - @skills.keys
+      candidates &= names unless names.empty?
+      candidates.filter_map do |name|
+        path = File.join(dir, name)
+        next if File.symlink?(path) || !File.directory?(path)
+
+        row = status(name, path, nil)
+        row if row.state == "orphaned" && !shipped_path?(dir, path)
+      end
+    end
+
+    # A case-insensitive file system can list a shipped skill under another spelling.
+    def shipped_path?(dir, path)
+      @skills.any? { |name, _| File.identical?(path, File.join(dir, name)) }
     end
 
     def status(name, path, skill)
@@ -228,12 +261,21 @@ module SkillEmbed
     end
 
     def action_for(state, install, force)
-      return ["skipped", PROTECTED[state]] if !force && PROTECTED.key?(state)
-      return ["skipped", "nothing to change"] if !force && install && state == "up-to-date"
       return ["removed", "dropped from #{@tool}"] if state == "orphaned"
-      return install ? ["installed", nil] : ["skipped", "not installed"] if state == "missing"
+      return ["skipped", PROTECTED[state]] if !force && PROTECTED.key?(state)
 
-      [install ? "updated" : "removed"]
+      install ? install_action(state, force) : uninstall_action(state)
+    end
+
+    def install_action(state, force)
+      return ["installed"] if state == "missing"
+      return ["skipped", "nothing to change"] if state == "up-to-date" && !force
+
+      ["updated"]
+    end
+
+    def uninstall_action(state)
+      state == "missing" ? ["skipped", "not installed"] : ["removed"]
     end
 
     def write(skill, path)
@@ -264,15 +306,17 @@ module SkillEmbed
       begin
         File.rename(stage, path)
       rescue SystemCallError => e
-        begin
-          File.rename(backup, path) if moved
-        rescue SystemCallError
-          raise IOError, "#{e.message} (your old copy is kept at #{backup})"
-        end
+        restore(backup, path, e) if moved
         raise
       end
       # Ignore errors here, because only the hidden backup is left to delete.
       FileUtils.remove_entry(backup, true) if moved
+    end
+
+    def restore(backup, path, cause)
+      File.rename(backup, path)
+    rescue SystemCallError
+      raise IOError, "#{cause.message} (your old copy is kept at #{backup})"
     end
   end
 end
