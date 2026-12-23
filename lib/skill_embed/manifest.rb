@@ -23,6 +23,20 @@ module SkillEmbed
       end
     end
 
+    # Digests depend on the byte-level reading above, so only display text goes through YAML.
+    def description
+      require "yaml"
+      require "date"
+      text = begin
+        YAML.safe_load(@body.dup.force_encoding(Encoding::UTF_8), permitted_classes: [Date, Time], aliases: true)
+          .then { |data| data["description"] if data.is_a?(Hash) }
+      rescue Psych::Exception
+        fields["description"]
+      end
+      text = text.to_s.dup.force_encoding(Encoding::UTF_8).scrub.split.join(" ")
+      text unless text.empty?
+    end
+
     def normalize
       return @source unless @block
 

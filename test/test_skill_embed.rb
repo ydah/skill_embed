@@ -191,6 +191,47 @@ class SkillEmbedTest < Minitest::Test
     end
   end
 
+  def test_linked_destinations_are_handled_once
+    Dir.mkdir(File.join(@root, ".git"))
+    Dir.chdir(@root) do
+      FileUtils.mkdir_p([".agents/skills", ".claude"])
+      symlink("../.agents/skills", ".claude/skills")
+      assert_equal 1, cli("install").scan(/^installed/).size
+      assert_equal 1, cli("uninstall").scan(/^removed/).size
+      FileUtils.remove_entry(".claude")
+      FileUtils.remove_entry(".agents/skills")
+      symlink(".agents", ".claude")
+      assert_equal 1, cli("install").scan(/^installed/).size
+    end
+  end
+
+  def test_dangling_link_does_not_block_listing
+    saved = ENV.to_hash.slice("HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR")
+    ENV["HOME"] = ENV["USERPROFILE"] = @root
+    ENV.delete("CLAUDE_CONFIG_DIR")
+    FileUtils.mkdir_p([File.join(@root, ".claude"), File.join(@root, ".codex")])
+    symlink(File.join(@root, "absent"), File.join(@root, ".claude", "skills"))
+    assert_equal 2, cli("list", "--scope", "user").scan("missing").size
+  ensure
+    %w[HOME USERPROFILE CLAUDE_CONFIG_DIR].each { |key| ENV[key] = saved[key] }
+  end
+
+  def test_descriptions
+    {
+      "日本語の説明" => "日本語の説明",
+      ">-\n  Folded text\n  continues." => "Folded text continues.",
+      "Plain text\n  continues." => "Plain text continues.",
+      "Use when: invalid YAML" => "Use when: invalid YAML",
+      "2026-12-24" => "2026-12-24"
+    }.each do |source, expected|
+      add_skill("日本", "---\nname: 日本\ndescription: #{source}\n---\n")
+      assert_includes cli("help"), "日本  #{expected}\n"
+      assert_includes custom("list"), "日本\n  #{expected}\n"
+    end
+    assert_nil SkillEmbed::Manifest.new("# Body\n").description
+    assert_equal "\uFFFD", SkillEmbed::Manifest.new("---\ndescription: \xff\n---\n").description
+  end
+
   def test_foreign_install_with_symlink_is_repairable
     custom("install")
     symlink(@src, File.join(@copy, "link"))
@@ -205,6 +246,7 @@ class SkillEmbedTest < Minitest::Test
 
     File.binwrite(File.join(@probe, "run"), "#!/bin/sh\n")
     custom("install")
+    assert_equal 0o755, File.stat(@copy).mode & 0o777
     script = File.join(@copy, "run")
     assert_equal 0o755, File.stat(script).mode & 0o777
     File.chmod(0o644, script)

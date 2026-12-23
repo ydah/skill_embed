@@ -3,7 +3,9 @@
 require "digest/sha2"
 
 module SkillEmbed
-  Skill = Data.define(:name, :description, :files, :digest)
+  Skill = Data.define(:name, :files, :digest) do
+    def description = Manifest.new(files.fetch("SKILL.md")).description
+  end
 
   class SkillSet
     JUNK = %w[.DS_Store Thumbs.db desktop.ini .localized].freeze
@@ -28,7 +30,7 @@ module SkillEmbed
         end
         raise ArgumentError, "duplicate skill name #{name}" if names[name.downcase]
 
-        names[name.downcase] = Skill.new(name, fields["description"], files.freeze, digest)
+        names[name.downcase] = Skill.new(name, files.freeze, digest)
       end.sort_by(&:name).to_h { |skill| [skill.name, skill] }.freeze
     end
 

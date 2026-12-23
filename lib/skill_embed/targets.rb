@@ -39,7 +39,11 @@ module SkillEmbed
         end
       end
       selected = locations.values if selected.empty?
-      @dirs = selected.uniq.map { |path| File.join(path, "skills") }
+      @dirs = selected.map { |path| File.join(path, "skills") }.uniq do |path|
+        resolve(path)
+      rescue SystemCallError
+        path # A dangling link must not block the other destinations.
+      end
       @dirs.each { |path| check_path(path) } if root
     end
 
@@ -69,10 +73,14 @@ module SkillEmbed
     end
 
     def check_path(path)
-      parent = Pathname(path)
-      parent = parent.parent until parent.exist? || parent.symlink? || parent.root?
-      relative = parent.realpath.relative_path_from(Pathname(root))
+      relative = resolve(path).relative_path_from(Pathname(root))
       raise ArgumentError, "#{path} leaves the project directory" if relative.each_filename.first == ".."
+    end
+
+    def resolve(path)
+      path = Pathname(path)
+      parent = path.ascend.find { |dir| dir.exist? || dir.symlink? || dir.root? }
+      parent.realpath + path.relative_path_from(parent)
     end
   end
 end

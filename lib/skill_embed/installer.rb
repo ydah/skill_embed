@@ -115,9 +115,10 @@ module SkillEmbed
 
           path = File.join(dir, name)
           next if File.symlink?(path) || !File.directory?(path)
+          next unless state(path, nil) == "orphaned"
           next if @skills.any? { |key, _| File.identical?(path, File.join(dir, key)) }
 
-          current << Status.new(name, "orphaned", path) if state(path, nil) == "orphaned"
+          current << Status.new(name, "orphaned", path)
         end
         current
       end
@@ -177,6 +178,7 @@ module SkillEmbed
           File.binwrite(target, data)
           File.chmod(@executable.call(relative, data) ? 0o755 : 0o644, target)
         end
+        File.chmod(0o755, stage) # mktmpdir creates it 0700
         replace(stage, path)
       ensure
         FileUtils.remove_entry(stage) if File.exist?(stage)
