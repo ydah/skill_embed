@@ -143,8 +143,25 @@ module SkillEmbed
       rows = survey(names, flags)
       require "fileutils"
       require "tmpdir"
-      outcomes = rows.map { |row| apply_row(row, flags, install) }
+      outcomes = until_interrupted(rows) { |row| apply_row(row, flags, install) }
+      if outcomes.size < rows.size
+        warn "#{@tool}: interrupted"
+        return 130
+      end
       outcomes.include?(:failed) || (install && outcomes.include?(:blocked)) ? 1 : 0
+    end
+
+    # Stopping between skills leaves no temporary directory behind.
+    def until_interrupted(rows)
+      interrupted = false
+      previous = trap("INT") { interrupted = true }
+      rows.each_with_object([]) do |row, outcomes|
+        break outcomes if interrupted
+
+        outcomes << yield(row)
+      end
+    ensure
+      trap("INT", previous || "DEFAULT")
     end
 
     def apply_row(row, flags, install)
@@ -159,7 +176,7 @@ module SkillEmbed
 
     def perform(action, row)
       case action
-      when "removed" then FileUtils.remove_entry(row.path)
+      when "removed" then locked(row.path) { FileUtils.remove_entry(row.path) if present?(row.path) }
       when "installed", "updated" then write(@skills.fetch(row.name), row.path)
       end
     end
@@ -293,7 +310,7 @@ module SkillEmbed
           File.chmod(@executable.call(relative, data) ? 0o755 : 0o644, target)
         end
         File.chmod(0o755, stage) # mktmpdir creates it 0700
-        replace(stage, path)
+        locked(path) { replace(stage, path) }
       ensure
         FileUtils.remove_entry(stage) if File.exist?(stage)
       end
@@ -301,7 +318,7 @@ module SkillEmbed
 
     def replace(stage, path)
       backup = "#{stage}.old"
-      moved = File.exist?(path) || File.symlink?(path)
+      moved = present?(path)
       File.rename(path, backup) if moved
       begin
         File.rename(stage, path)
@@ -311,6 +328,24 @@ module SkillEmbed
       end
       # Ignore errors here, because only the hidden backup is left to delete.
       FileUtils.remove_entry(backup, true) if moved
+    end
+
+    # Keeps parallel runs from swapping the same skill at once. Windows cannot open a directory to lock it.
+    def locked(path)
+      return yield if Gem.win_platform?
+
+      File.open(File.dirname(path)) do |dir|
+        begin
+          dir.flock(File::LOCK_EX)
+        rescue SystemCallError
+          nil # Some network file systems have no locks.
+        end
+        yield
+      end
+    end
+
+    def present?(path)
+      File.exist?(path) || File.symlink?(path)
     end
 
     def restore(backup, path, cause)

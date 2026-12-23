@@ -227,6 +227,7 @@ class SkillEmbedTest < Minitest::Test
       ">-\n  Folded text\n  continues." => "Folded text continues.",
       "Plain text\n  continues." => "Plain text continues.",
       "Use when: invalid YAML" => "Use when: invalid YAML",
+      "Use when: invalid\n  over lines" => "Use when: invalid",
       "2026-12-24" => "2026-12-24",
       "'It''s quoted'" => "It's quoted",
       '"a \"b\" c"' => 'a "b" c',
@@ -379,6 +380,53 @@ class SkillEmbedTest < Minitest::Test
       assert_includes err, "Permission denied"
       assert_path_exists ".claude/skills/probe-skill"
     end
+  end
+
+  def test_interrupt_finishes_the_current_skill
+    skip "no POSIX signals" if Gem.win_platform?
+
+    add_skill("another")
+    signaled = false
+    interrupt = lambda do |_, _|
+      Process.kill(:INT, Process.pid) unless signaled
+      signaled = true
+      sleep 0.05
+      false
+    end
+    previous = trap("INT", "DEFAULT")
+    out, err = capture_io do
+      assert_equal 130, installer(executable: interrupt).intercept(["skill", "install", "--dir", @dest])
+    end
+    assert_equal "DEFAULT", trap("INT", previous)
+    assert_includes out, "installed\tanother"
+    assert_includes err, "interrupted"
+    assert_equal ["another"], Dir.children(@dest)
+  end
+
+  def test_swap_waits_for_a_parallel_run
+    skip "directories cannot be locked" if Gem.win_platform?
+
+    custom("install")
+    File.binwrite(File.join(@copy, "a.md"), "old")
+    run = File.open(@dest) do |lock|
+      lock.flock(File::LOCK_EX)
+      thread = Thread.new { custom("install", "--force") }
+      refute thread.join(0.3)
+      assert_equal "old", File.binread(File.join(@copy, "a.md"))
+      thread
+    end
+    assert_includes run.value, "updated"
+    assert_equal "a\n", File.binread(File.join(@copy, "a.md"))
+  end
+
+  def test_unreadable_manifest_is_foreign
+    skip "no POSIX permissions" if Gem.win_platform? || Process.uid.zero?
+
+    custom("install")
+    File.chmod(0, File.join(@copy, "SKILL.md"))
+    assert_includes custom("list"), "foreign"
+    assert_includes custom("diff"), "unreadable"
+    assert_includes custom("install", "--force"), "updated"
   end
 
   def test_missing_package_files_are_reported
