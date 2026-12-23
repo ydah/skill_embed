@@ -29,7 +29,17 @@ examplelint skill list
 examplelint skill install --agent codex,claude-code --dry-run
 examplelint skill install --scope user --agent codex
 examplelint skill uninstall --dir ./custom/skills example-skill
+examplelint skill check --json
+examplelint skill diff example-skill
+examplelint skill show example-skill references/usage.md
 ```
+
+| Command | Purpose |
+| --- | --- |
+| `list` | Print the state of each skill. Add `--json` for scripts. |
+| `check` | Like `list`, but exit with 1 unless every skill is up to date. Use it in CI when you commit installed skills. |
+| `diff` | List the files that a forced install would add, update, delete or chmod. |
+| `show` | Print an embedded file without installing the skill. The default file is `SKILL.md`. |
 
 Project installs use the nearest `.agents` or `.claude` directory up to the repository root. With no markers they use the repository root, or the working directory outside a repository. Agent detection defaults to all agents if none are found. Use `skill help` to see the available agents.
 

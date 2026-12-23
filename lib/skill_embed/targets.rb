@@ -13,8 +13,6 @@ module SkillEmbed
       "antigravity" => ".gemini/antigravity"
     }.freeze
 
-    attr_reader :root, :dirs
-
     def initialize(scope: "project", agents: [], dir: nil)
       raise ArgumentError, "unknown scope #{scope.inspect}" unless %w[user project].include?(scope)
       raise ArgumentError, "empty directory" if dir == ""
@@ -25,7 +23,7 @@ module SkillEmbed
       raise ArgumentError, "no agent selected" if selectors.empty?
 
       if dir
-        @dirs = [File.expand_path(dir)]
+        @dirs = [File.expand_path(dir, Dir.pwd.force_encoding(Encoding::UTF_8))]
         return
       end
 
@@ -44,13 +42,18 @@ module SkillEmbed
       rescue SystemCallError
         path # A dangling link must not block the other destinations.
       end
-      @dirs.each { |path| check_path(path) } if root
+      @dirs.each { |path| check_path(path) } if @root
     end
+
+    # Under LC_ALL=C paths carry the locale encoding, which cannot be joined with UTF-8 skill names.
+    def root = @root&.dup&.force_encoding(Encoding::UTF_8)
+
+    def dirs = @dirs.map { |path| path.dup.force_encoding(Encoding::UTF_8) }
 
     private
 
     def location(name)
-      return File.join(root, name == "claude-code" ? ".claude" : ".agents") if root
+      return File.join(@root, name == "claude-code" ? ".claude" : ".agents") if @root
 
       if name == "claude-code"
         config = ENV["CLAUDE_CONFIG_DIR"].to_s.strip.split(File::PATH_SEPARATOR).first
@@ -73,7 +76,7 @@ module SkillEmbed
     end
 
     def check_path(path)
-      relative = resolve(path).relative_path_from(Pathname(root))
+      relative = resolve(path).relative_path_from(Pathname(@root))
       raise ArgumentError, "#{path} leaves the project directory" if relative.each_filename.first == ".."
     end
 

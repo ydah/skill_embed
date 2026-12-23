@@ -11,10 +11,11 @@ module SkillEmbed
     JUNK = %w[.DS_Store Thumbs.db desktop.ini .localized].freeze
 
     def self.from_dir(root)
+      root = root.to_s.dup.force_encoding(Encoding::UTF_8)
       dirs = if File.file?(File.join(root, "SKILL.md"))
                [File.expand_path(root)]
              else
-               Dir.children(root).map { |name| File.join(root, name) }
+               Dir.children(root, encoding: Encoding::UTF_8).map { |name| File.join(root, name) }
                  .select { |dir| !File.symlink?(dir) && File.file?(File.join(dir, "SKILL.md")) }
              end
       raise ArgumentError, "no SKILL.md under #{root}" if dirs.empty?
@@ -52,7 +53,7 @@ module SkillEmbed
     end
 
     def self.walk(root, prefix, &block)
-      Dir.children(File.join(root, prefix)).sort_by(&:b).each do |name|
+      Dir.children(File.join(root, prefix), encoding: Encoding::UTF_8).sort_by(&:b).each do |name|
         path = prefix + name
         full = File.join(root, path)
         stat = File.lstat(full)

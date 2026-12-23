@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
+require "json"
 require "minitest/autorun"
+require "open3"
+require "rbconfig"
 require "tmpdir"
 require_relative "../lib/skill_embed"
 
@@ -232,6 +235,20 @@ class SkillEmbedTest < Minitest::Test
     assert_equal "\uFFFD", SkillEmbed::Manifest.new("---\ndescription: \xff\n---\n").description
   end
 
+  def test_c_locale_with_non_ascii_paths
+    add_skill("日本", "---\nname: 日本\ndescription: 説明\n---\n")
+    project = File.join(@root, "作業")
+    FileUtils.mkdir_p(File.join(project, ".git"))
+    script = 'exit SkillEmbed.intercept(ARGV, "../source", tool_name: "examplelint", version: "v1")'
+    [%w[install], %w[check --json], %w[install --dir 出力], %w[diff --dir 出力 日本], %w[show 日本]].each do |args|
+      out, status = Open3.capture2e({"LC_ALL" => "C"}, RbConfig.ruby, "-r", File.expand_path("../lib/skill_embed", __dir__),
+                                    "-e", script, "skill", *args, chdir: project)
+      assert status.success?, "#{args}: #{out}"
+    end
+    assert_path_exists File.join(project, ".agents/skills/日本/SKILL.md")
+    assert_path_exists File.join(project, "出力/日本/SKILL.md")
+  end
+
   def test_foreign_install_with_symlink_is_repairable
     custom("install")
     symlink(@src, File.join(@copy, "link"))
@@ -251,6 +268,7 @@ class SkillEmbedTest < Minitest::Test
     assert_equal 0o755, File.stat(script).mode & 0o777
     File.chmod(0o644, script)
     assert_includes custom("ls"), "outdated"
+    assert_includes custom("diff"), "chmod\trun"
     custom("install")
     assert File.executable?(script)
   end
@@ -265,6 +283,36 @@ class SkillEmbedTest < Minitest::Test
     custom("install", "unknown", status: 1)
     custom("install", "--agent", "unknown", status: 1)
     refute_path_exists @dest
+  end
+
+  def test_show
+    assert_equal PROBE, cli("show", "probe-skill")
+    assert_equal "inside b\n", cli("show", "probe-skill", "b/c.md")
+    [[], %w[absent], %w[probe-skill ../a.md], %w[probe-skill a.md b.md]].each { |args| cli("show", *args, status: 1) }
+  end
+
+  def test_check_and_json
+    row = JSON.parse(custom("check", "--json", status: 1)).fetch(0)
+    assert_equal ["probe-skill", "missing", File.expand_path(@copy)], row.values_at("name", "state", "path")
+    assert_includes row["description"], "compare two implementations"
+    custom("install")
+    assert_includes custom("check"), "up-to-date"
+    assert_equal ["up-to-date"], JSON.parse(custom("list", "--json")).map { |r| r["state"] }
+    custom("install", "--json", status: 1)
+    File.binwrite(File.join(@copy, "a.md"), "edited")
+    assert_includes custom("check", status: 1), "modified"
+  end
+
+  def test_diff
+    assert_match(/missing.*add\tSKILL.md\n/m, custom("diff"))
+    custom("install")
+    assert_equal "probe-skill\tup-to-date\t#{File.expand_path(@copy)}\n", custom("diff")
+    File.binwrite(File.join(@copy, "a.md"), "edited")
+    File.binwrite(File.join(@copy, "mine"), "mine")
+    File.delete(File.join(@copy, "b.md"))
+    assert_equal "probe-skill\tmodified\t#{File.expand_path(@copy)}\n  update\ta.md\n  add\tb.md\n  delete\tmine\n", custom("diff")
+    symlink(@src, File.join(@copy, "link"))
+    assert_includes custom("diff"), "unreadable\tunsupported file type: link"
   end
 
   def test_lazy_intercept

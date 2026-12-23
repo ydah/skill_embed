@@ -27,21 +27,25 @@ module SkillEmbed
     def intercept(argv)
       return unless argv.first == "skill"
 
-      raise ArgumentError, "argument is not UTF-8" unless argv.all? { |s| s.dup.force_encoding("UTF-8").valid_encoding? }
+      _, command, *args = argv.map { |arg| arg.dup.force_encoding(Encoding::UTF_8) }
+      raise ArgumentError, "argument is not UTF-8" unless [command, *args].compact.all?(&:valid_encoding?)
 
-      _, command, *args = argv
       options = {agents: []}
-      dry_run = force = false
+      dry_run = force = json = false
       parser = OptionParser.new do |opts|
         opts.require_exact = true
-        opts.banner = "Usage: #{@tool} skill {install|uninstall|list} [options] [skill...]"
+        opts.banner = "Usage: #{@tool} skill {install|uninstall|list|check|diff} [options] [skill...]\n" \
+                      "       #{@tool} skill show <skill> [file]"
         opts.separator "Install also removes unmodified skills no longer shipped by #{@tool}."
+        opts.separator "Check fails unless every skill is up to date. Diff lists the files a forced install would change."
+        opts.separator "Show prints an embedded file, SKILL.md by default."
         opts.on("--agent AGENT", "Repeatable, comma-separated. Default: detected",
                 [*Targets::USER_DIRS.keys, "all", "detected"].join(", ")) { |a| options[:agents] << a }
         opts.on("--scope SCOPE", "project (default) or user") { |s| options[:scope] = s }
         opts.on("--dir DIR", "Override the destination directory") { |d| options[:dir] = d }
         opts.on("--dry-run", "Show actions without writing") { dry_run = true }
         opts.on("-f", "--force", "Replace or remove modified and foreign copies") { force = true }
+        opts.on("--json", "Print list or check results as JSON") { json = true }
         opts.on("-h", "--help", "Show this help") { command = "help" }
         opts.separator "Embedded skills:"
         @skills.each_value { |sk| opts.separator "  #{sk.name}  #{sk.description}".rstrip }
@@ -51,20 +55,28 @@ module SkillEmbed
       when nil, "help", "-h", "--help"
         puts parser
         return 0
-      when "list", "ls", "install", "remove", "uninstall"
+      when "show"
+        return show(*args)
+      when "list", "ls", "check", "diff", "install", "remove", "uninstall"
+        raise ArgumentError, "--json needs list or check" if json && !%w[list ls check].include?(command)
+
         targets = Targets.new(**options)
       else
         raise ArgumentError, "unknown skill subcommand #{command.inspect}"
       end
 
       rows = statuses(targets, args)
-      puts "Project root: #{targets.root}\n\n" if targets.root
-      if %w[list ls].include?(command)
-        list(rows)
-        return 0
+      puts "Project root: #{targets.root}\n\n" if targets.root && !json
+      case command
+      when "list", "ls", "check"
+        json ? print_json(rows) : list(rows)
+        command == "check" && rows.any? { |row| row.state != "up-to-date" } ? 1 : 0
+      when "diff"
+        rows.each { |row| diff(row) }
+        0
+      else
+        apply(rows, command == "install", force, dry_run)
       end
-
-      apply(rows, command == "install", force, dry_run)
     rescue OptionParser::ParseError, ArgumentError, SystemCallError, IOError => e
       warn "#{@tool}: #{e.message}"
       1
@@ -88,6 +100,54 @@ module SkillEmbed
       blocked && install ? 1 : 0
     end
 
+    def show(name = nil, file = "SKILL.md", *extra)
+      raise ArgumentError, "show needs a skill and at most one file" if name.nil? || !extra.empty?
+
+      skill = @skills.fetch(name) { raise ArgumentError, "unknown skill #{name.inspect}" }
+      data = skill.files.fetch(file) { raise ArgumentError, "no file #{file.inspect} in skill #{name}" }
+      $stdout.binmode
+      $stdout.write(data)
+      0
+    end
+
+    def diff(row)
+      puts [row.name, row.state, row.path].join("\t")
+      shipped = @skills[row.name]&.files || {}
+      installed = {}
+      wrong_mode = []
+      if File.exist?(row.path)
+        SkillSet.digest_dir(row.path) do |file, data, stat|
+          installed[file] = data
+          wrong_mode << file unless mode_match?(file, data, stat)
+        end
+      end
+      (shipped.keys | installed.keys).sort_by(&:b).each do |file|
+        change = if !installed.key?(file) then "add"
+                 elsif !shipped.key?(file) then "delete"
+                 elsif content(file, shipped[file]) != content(file, installed[file]) then "update"
+                 elsif wrong_mode.include?(file) then "chmod"
+                 end
+        puts "  #{change}\t#{file}" if change
+      end
+    rescue SystemCallError, ArgumentError => e
+      puts "  unreadable\t#{e.message}"
+    end
+
+    def content(file, data)
+      file == "SKILL.md" ? Manifest.new(data).normalize : data
+    end
+
+    def mode_match?(file, data, stat)
+      Gem.win_platform? || @executable.call(file, data) == (stat.mode & 0o111).positive?
+    end
+
+    def print_json(rows)
+      require "json"
+      puts JSON.pretty_generate(rows.map { |row|
+        {name: row.name, state: row.state, path: row.path, description: @skills[row.name]&.description}
+      })
+    end
+
     def list(rows)
       rows.map(&:name).uniq.each do |name|
         skill = @skills[name]
@@ -109,7 +169,7 @@ module SkillEmbed
         end
         next current unless File.directory?(dir)
 
-        Dir.children(dir).sort.each do |name|
+        Dir.children(dir, encoding: Encoding::UTF_8).sort.each do |name|
           next if name.start_with?(".") || @skills.key?(name)
           next unless names.empty? || names.include?(name)
 
@@ -136,7 +196,7 @@ module SkillEmbed
 
       modes_match = true
       actual = SkillSet.digest_dir(path) do |relative, data, stat|
-        modes_match = false if !Gem.win_platform? && @executable.call(relative, data) != (stat.mode & 0o111).positive?
+        modes_match = false unless mode_match?(relative, data, stat)
       end
       return "modified" if actual != recorded
       return "orphaned" unless skill
