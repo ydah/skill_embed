@@ -4,6 +4,8 @@ module SkillEmbed
   # Preserve byte spelling, including nested keys, block scalars and line endings.
   class Manifest
     BLOCK = /\A(\xEF\xBB\xBF)?(---[ \t\r]*\n)(.*?)(^---[ \t\r]*(?:\n|\z))/mn
+    # A one-line plain or simply quoted description. Loading YAML would dominate the run time of a command.
+    PLAIN = /^description:[ \t]++(?:'[^'\n]*'|"[^"\\\n]*"|(?![>|"'&*!\[{%@`#~\r])(?:(?![ \t]#)[^\r\n])+?)[ \t\r]*(?:\n(?![ \t\r\n])|\z)/n
     STAMP = /^x-embedded-(?:by|version|at|digest)[ \t]*:.*\n/
 
     def initialize(source)
@@ -25,14 +27,7 @@ module SkillEmbed
 
     # Digests depend on the byte-level reading above, so only display text goes through YAML.
     def description
-      require "yaml"
-      require "date"
-      text = begin
-        YAML.safe_load(@body.dup.force_encoding(Encoding::UTF_8), permitted_classes: [Date, Time], aliases: true)
-          .then { |data| data["description"] if data.is_a?(Hash) }
-      rescue Psych::Exception
-        fields["description"]
-      end
+      text = @body.match?(PLAIN) ? fields["description"] : yaml_description
       text = text.to_s.dup.force_encoding(Encoding::UTF_8).scrub.split.join(" ")
       text unless text.empty?
     end
@@ -56,6 +51,17 @@ module SkillEmbed
     end
 
     private
+
+    def yaml_description
+      return unless @body.match?(/^["']?description\b/)
+
+      require "yaml"
+      require "date"
+      data = YAML.safe_load(@body.dup.force_encoding(Encoding::UTF_8), permitted_classes: [Date, Time], aliases: true)
+      data["description"] if data.is_a?(Hash)
+    rescue Psych::Exception
+      fields["description"]
+    end
 
     def quote(value)
       return value if !value.empty? && value == value.strip && !value.match?(/[:#\n"'{}\[\],&*?|<>=!%@`]/)

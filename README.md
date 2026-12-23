@@ -20,7 +20,7 @@ status = SkillEmbed.intercept(ARGV, File.expand_path("../skills", __dir__), tool
 exit status if status
 ```
 
-`intercept` returns `nil` without reading the skills unless the first argument is `skill`.
+`intercept` returns `nil` without reading the skills unless the first argument is `skill`. Pass `command_name:` to use another word, for example when `skill` could be a file name in your command. Your own help does not list this command, so mention it there.
 
 Use a stable, unique tool name. A full install removes unmodified skills that this tool previously installed and no longer ships. A named install limits changes to the selected skills. Edited or foreign skills require `--force`. Try `--dry-run` first.
 

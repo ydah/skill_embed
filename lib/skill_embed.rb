@@ -8,9 +8,9 @@ module SkillEmbed
   autoload :Targets, "#{__dir__}/skill_embed/targets"
 
   # Runs on every start of the host command, so nothing is loaded or read unless argv is ours.
-  def self.intercept(argv, dir, tool_name:, version:, **options)
-    return unless argv.first == "skill"
+  def self.intercept(argv, dir, tool_name:, version:, command_name: "skill", **options)
+    return unless argv.first == command_name
 
-    Installer.new(SkillSet.from_dir(dir), tool_name:, version:, **options).intercept(argv)
+    Installer.new(SkillSet.from_dir(dir), tool_name:, version:, command_name:, **options).intercept(argv)
   end
 end

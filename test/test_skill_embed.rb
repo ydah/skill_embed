@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "json"
 require "minitest/autorun"
+require "minitest/mock"
 require "open3"
 require "rbconfig"
 require "tmpdir"
@@ -225,7 +227,14 @@ class SkillEmbedTest < Minitest::Test
       ">-\n  Folded text\n  continues." => "Folded text continues.",
       "Plain text\n  continues." => "Plain text continues.",
       "Use when: invalid YAML" => "Use when: invalid YAML",
-      "2026-12-24" => "2026-12-24"
+      "2026-12-24" => "2026-12-24",
+      "'It''s quoted'" => "It's quoted",
+      '"a \"b\" c"' => 'a "b" c',
+      '"plain: quoted" # note' => "plain: quoted",
+      "text # note" => "text",
+      "  >\n  Extra spaces" => "Extra spaces",
+      "C# and a:b" => "C# and a:b",
+      "#{"長" * 101}" => "#{"長" * 97}..."
     }.each do |source, expected|
       add_skill("日本", "---\nname: 日本\ndescription: #{source}\n---\n")
       assert_includes cli("help"), "日本  #{expected}\n"
@@ -327,6 +336,40 @@ class SkillEmbedTest < Minitest::Test
     custom("install")
     assert_raises(Errno::ENOENT) { installer.send(:replace, File.join(@dest, "missing-stage"), @copy) }
     assert_equal DIGEST, SkillEmbed::SkillSet.digest_dir(@copy)
+  end
+
+  def test_leftover_backup_is_not_a_failure
+    skip "no POSIX permissions" if Gem.win_platform? || Process.uid.zero?
+
+    custom("install")
+    locked = File.join(@copy, "b")
+    File.chmod(0o555, locked)
+    assert_includes custom("install", "--force"), "updated"
+    assert_includes custom("list"), "up-to-date"
+  ensure
+    Dir.glob(File.join(@dest, "{*,.*.old}/b")).each { |dir| File.chmod(0o755, dir) }
+  end
+
+  def test_failed_restore_names_the_backup
+    custom("install")
+    rename = File.method(:rename)
+    fail_after_first = lambda do |from, to|
+      raise Errno::EACCES, from unless from == @copy
+
+      rename.call(from, to)
+    end
+    err = File.stub(:rename, fail_after_first) do
+      capture_io { assert_equal 1, installer.intercept(["skill", "install", "-f", "--dir", @dest]) }.last
+    end
+    backup = err[/your old copy is kept at (.+)\)/, 1]
+    assert_equal DIGEST, SkillEmbed::SkillSet.digest_dir(backup)
+  end
+
+  def test_command_name
+    options = {tool_name: "examplelint", version: "v1", command_name: "agent-skill"}
+    assert_nil SkillEmbed.intercept(%w[skill help], @src, **options)
+    out, = capture_io { assert_equal 0, SkillEmbed.intercept(%w[agent-skill help], @src, **options) }
+    assert_includes out, "examplelint agent-skill show"
   end
 
   def test_failed_write_reports_no_success

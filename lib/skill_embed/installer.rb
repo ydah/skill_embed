@@ -1,9 +1,6 @@
 # frozen_string_literal: true
 
-require "fileutils"
 require "optparse"
-require "time"
-require "tmpdir"
 
 module SkillEmbed
   class Installer
@@ -16,16 +13,17 @@ module SkillEmbed
 
     SHEBANG = ->(_, data) { data.start_with?("#!") }
 
-    def initialize(skills, tool_name:, version:, metadata: true, executable: SHEBANG)
+    def initialize(skills, tool_name:, version:, command_name: "skill", metadata: true, executable: SHEBANG)
       @skills = skills
       @tool = tool_name.empty? ? File.basename($PROGRAM_NAME) : tool_name
       @version = version
+      @command = command_name
       @metadata = metadata
       @executable = executable
     end
 
     def intercept(argv)
-      return unless argv.first == "skill"
+      return unless argv.first == @command
 
       _, command, *args = argv.map { |arg| arg.dup.force_encoding(Encoding::UTF_8) }
       raise ArgumentError, "argument is not UTF-8" unless [command, *args].compact.all?(&:valid_encoding?)
@@ -34,8 +32,8 @@ module SkillEmbed
       dry_run = force = json = false
       parser = OptionParser.new do |opts|
         opts.require_exact = true
-        opts.banner = "Usage: #{@tool} skill {install|uninstall|list|check|diff} [options] [skill...]\n" \
-                      "       #{@tool} skill show <skill> [file]"
+        opts.banner = "Usage: #{@tool} #{@command} {install|uninstall|list|check|diff} [options] [skill...]\n" \
+                      "       #{@tool} #{@command} show <skill> [file]"
         opts.separator "Install also removes unmodified skills no longer shipped by #{@tool}."
         opts.separator "Check fails unless every skill is up to date. Diff lists the files a forced install would change."
         opts.separator "Show prints an embedded file, SKILL.md by default."
@@ -47,13 +45,12 @@ module SkillEmbed
         opts.on("-f", "--force", "Replace or remove modified and foreign copies") { force = true }
         opts.on("--json", "Print list or check results as JSON") { json = true }
         opts.on("-h", "--help", "Show this help") { command = "help" }
-        opts.separator "Embedded skills:"
-        @skills.each_value { |sk| opts.separator "  #{sk.name}  #{sk.description}".rstrip }
       end
       parser.parse!(args)
       case command
       when nil, "help", "-h", "--help"
-        puts parser
+        puts parser, "Embedded skills:"
+        @skills.each_value { |skill| puts "  #{skill.name}  #{summary(skill)}".rstrip }
         return 0
       when "show"
         return show(*args)
@@ -62,7 +59,7 @@ module SkillEmbed
 
         targets = Targets.new(**options)
       else
-        raise ArgumentError, "unknown skill subcommand #{command.inspect}"
+        raise ArgumentError, "unknown #{@command} subcommand #{command.inspect}"
       end
 
       rows = statuses(targets, args)
@@ -85,6 +82,8 @@ module SkillEmbed
     private
 
     def apply(rows, install, force, dry_run)
+      require "fileutils"
+      require "tmpdir"
       blocked = false
       rows.each do |row|
         action, reason = action_for(row.state, install, force)
@@ -154,10 +153,15 @@ module SkillEmbed
         next unless skill
 
         puts name
-        puts "  #{skill.description}" if skill.description
+        puts "  #{summary(skill)}" if skill.description
       end
       puts "\nSKILL\tSTATE\tPATH"
       rows.each { |row| puts [row.name, row.state, row.path].join("\t") }
+    end
+
+    def summary(skill)
+      text = skill.description.to_s
+      text.length > 100 ? "#{text[0, 97]}..." : text
     end
 
     def statuses(targets, names)
@@ -231,7 +235,7 @@ module SkillEmbed
       begin
         skill.files.each do |relative, data|
           if @metadata && relative == "SKILL.md"
-            data = Manifest.new(data).stamp(by: @tool, version: @version, at: Time.now.utc.iso8601, digest: skill.digest)
+            data = Manifest.new(data).stamp(by: @tool, version: @version, at: Time.now.utc.strftime("%Y-%m-%dT%H:%M:%SZ"), digest: skill.digest)
           end
           target = File.join(stage, relative)
           FileUtils.mkdir_p(File.dirname(target))
@@ -251,12 +255,16 @@ module SkillEmbed
       File.rename(path, backup) if moved
       begin
         File.rename(stage, path)
-      rescue SystemCallError
-        # The backup must survive cleanup if restoring it also fails.
-        File.rename(backup, path) if moved
+      rescue SystemCallError => e
+        begin
+          File.rename(backup, path) if moved
+        rescue SystemCallError
+          raise IOError, "#{e.message} (your old copy is kept at #{backup})"
+        end
         raise
       end
-      FileUtils.remove_entry(backup) if moved
+      # Ignore errors here, because only the hidden backup is left to delete.
+      FileUtils.remove_entry(backup, true) if moved
     end
   end
 end
