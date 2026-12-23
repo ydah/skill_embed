@@ -16,11 +16,11 @@ Call the installer from your executable in `exe/` before parsing the command's o
 ```ruby
 require "skill_embed"
 
-skills = SkillEmbed::SkillSet.from_dir(File.expand_path("../skills", __dir__))
-installer = SkillEmbed::Installer.new(skills, tool_name: "examplelint", version: "0.1.0")
-status = installer.intercept(ARGV)
+status = SkillEmbed.intercept(ARGV, File.expand_path("../skills", __dir__), tool_name: "examplelint", version: "0.1.0")
 exit status if status
 ```
+
+`intercept` returns `nil` without reading the skills unless the first argument is `skill`.
 
 Use a stable, unique tool name. A full install removes unmodified skills that this tool previously installed and no longer ships. A named install limits changes to the selected skills. Edited or foreign skills require `--force`. Try `--dry-run` first.
 

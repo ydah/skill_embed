@@ -1,6 +1,16 @@
 # frozen_string_literal: true
 
-require_relative "skill_embed/manifest"
-require_relative "skill_embed/skill_set"
-require_relative "skill_embed/targets"
-require_relative "skill_embed/installer"
+module SkillEmbed
+  autoload :Installer, "#{__dir__}/skill_embed/installer"
+  autoload :Manifest, "#{__dir__}/skill_embed/manifest"
+  autoload :Skill, "#{__dir__}/skill_embed/skill_set"
+  autoload :SkillSet, "#{__dir__}/skill_embed/skill_set"
+  autoload :Targets, "#{__dir__}/skill_embed/targets"
+
+  # Runs on every start of the host command, so nothing is loaded or read unless argv is ours.
+  def self.intercept(argv, dir, tool_name:, version:, **options)
+    return unless argv.first == "skill"
+
+    Installer.new(SkillSet.from_dir(dir), tool_name:, version:, **options).intercept(argv)
+  end
+end

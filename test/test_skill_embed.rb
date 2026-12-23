@@ -267,6 +267,14 @@ class SkillEmbedTest < Minitest::Test
     refute_path_exists @dest
   end
 
+  def test_lazy_intercept
+    options = {tool_name: "examplelint", version: "v1"}
+    assert_nil SkillEmbed.intercept(["lib"], File.join(@root, "absent"), **options)
+    assert_nil SkillEmbed.intercept([], File.join(@root, "absent"), **options)
+    out, = capture_io { assert_equal 0, SkillEmbed.intercept(%w[skill help], @src, **options) }
+    assert_includes out, "probe-skill"
+  end
+
   def test_restore_after_failed_rename
     custom("install")
     assert_raises(Errno::ENOENT) { installer.send(:replace, File.join(@dest, "missing-stage"), @copy) }
