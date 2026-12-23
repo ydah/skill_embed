@@ -4,7 +4,11 @@ Gem::Specification.new do |spec|
   spec.name = "skill_embed"
   spec.version = "0.1.0"
   spec.authors = ["Yudai Takada"]
+  spec.email = ["t.yudai92@gmail.com"]
   spec.summary = "Install agent skills shipped with a Ruby command"
+  spec.description = "Adds a skill subcommand to your Ruby command. It installs, updates, checks and removes " \
+                     "the agent skills packaged in your gem, for Claude Code, Codex, Cursor and other agents, " \
+                     "without overwriting copies that users have edited."
   spec.homepage = "https://github.com/ydah/skill_embed"
   spec.license = "MIT"
   spec.metadata = {
