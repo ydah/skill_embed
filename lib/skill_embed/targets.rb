@@ -13,8 +13,19 @@ module SkillEmbed
       "antigravity" => ".gemini/antigravity"
     }.freeze
 
+    SCOPES = %w[project user].freeze
+
+    # The home directory is not a project, so that scope can be unavailable.
+    def self.existing_dirs
+      SCOPES.flat_map do |scope|
+        new(scope:).dirs
+      rescue ArgumentError
+        []
+      end.uniq.select { |dir| File.directory?(dir) }
+    end
+
     def initialize(scope: "project", agents: [], dir: nil)
-      raise ArgumentError, "unknown scope #{scope.inspect}" unless %w[user project].include?(scope)
+      raise ArgumentError, "unknown scope #{scope.inspect}" unless SCOPES.include?(scope)
       raise ArgumentError, "empty directory" if dir == ""
 
       selectors = parse_agents(agents)

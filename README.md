@@ -24,6 +24,17 @@ exit status if status
 
 `intercept` returns `nil` without reading the skills unless the first argument is `skill`. Pass `command_name:` to use another word, for example when `skill` could be a file name in your command. Your own help does not list this command, so mention it there.
 
+Installed skills do not change when the user upgrades your gem. To tell users about it, print the update notice after `intercept`.
+
+```ruby
+if $stderr.tty?
+  notice = SkillEmbed.update_notice(File.expand_path("../skills", __dir__), tool_name: "examplelint", version: "0.1.0")
+  warn notice if notice
+end
+```
+
+The notice names the command that updates the outdated skills. It does not cover edited skills or skills installed with `--dir`. The check reads the installed `SKILL.md` files on each run, and compares the contents only if another version of your gem installed them.
+
 To catch an invalid skill before release, call `SkillEmbed::SkillSet.from_dir("skills")` in your tests. It raises an error that names the problem.
 
 Use a stable, unique tool name. A full install removes unmodified skills that this tool previously installed and no longer ships. A named install limits changes to the selected skills. Edited or foreign skills require `--force`. Try `--dry-run` first.

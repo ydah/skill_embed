@@ -11,6 +11,9 @@ module SkillEmbed
       "foreign" => "not managed by this tool, use --force"
     }.freeze
 
+    # Gem.win_platform? is missing when Ruby starts without RubyGems.
+    WINDOWS = !File::ALT_SEPARATOR.nil?
+
     SHEBANG = ->(_, data) { data.start_with?("#!") }
 
     def initialize(skills, tool_name:, version:, command_name: "skill", metadata: true, executable: SHEBANG)
@@ -40,7 +43,22 @@ module SkillEmbed
       1
     end
 
+    def update_notice
+      commands = Targets::SCOPES.filter_map do |scope|
+        names = outdated_names(scope)
+        "#{@tool} #{@command} install --scope #{scope} #{names.join(" ")}" unless names.empty?
+      end
+      "#{@tool}: installed skills are outdated, run: #{commands.join(" && ")}" unless commands.empty?
+    end
+
     private
+
+    def outdated_names(scope)
+      rows = survey([], {agents: [], scope:, json: true})
+      rows.select { |row| %w[outdated orphaned].include?(row.state) }.map(&:name).uniq
+    rescue ArgumentError
+      []
+    end
 
     def option_parser(flags)
       OptionParser.new do |opts|
@@ -173,7 +191,7 @@ module SkillEmbed
     end
 
     def mode_match?(file, data, stat)
-      Gem.win_platform? || @executable.call(file, data) == (stat.mode & 0o111).positive?
+      WINDOWS || @executable.call(file, data) == (stat.mode & 0o111).positive?
     end
 
     def apply(names, flags, install:)
@@ -370,7 +388,7 @@ module SkillEmbed
 
     # Keeps parallel runs from swapping the same skill at once. Windows cannot open a directory to lock it.
     def locked(path)
-      return yield if Gem.win_platform?
+      return yield if WINDOWS
 
       File.open(File.dirname(path)) do |dir|
         begin

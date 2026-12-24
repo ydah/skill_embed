@@ -259,6 +259,15 @@ class SkillEmbedTest < Minitest::Test
     assert_path_exists File.join(project, "出力/日本/SKILL.md")
   end
 
+  def test_works_without_rubygems
+    script = 'exit SkillEmbed.intercept(ARGV, "source", tool_name: "examplelint", version: "v1")'
+    %w[install check diff uninstall].each do |command|
+      out, status = Open3.capture2e(RbConfig.ruby, "--disable=gems", "-r", File.expand_path("../lib/skill_embed", __dir__),
+                                    "-e", script, "skill", command, "--dir", "dest", chdir: @root)
+      assert status.success?, "#{command}: #{out}"
+    end
+  end
+
   def test_foreign_install_with_symlink_is_repairable
     custom("install")
     symlink(@src, File.join(@copy, "link"))
@@ -459,6 +468,37 @@ class SkillEmbedTest < Minitest::Test
     assert_includes custom("list"), "foreign"
     assert_includes custom("diff"), "unreadable"
     assert_includes custom("install", "--force"), "updated"
+  end
+
+  def test_update_notice
+    saved = ENV.to_hash.slice("HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR")
+    ENV["HOME"] = ENV["USERPROFILE"] = File.join(@root, "home")
+    ENV.delete("CLAUDE_CONFIG_DIR")
+    project = File.join(@root, "project")
+    FileUtils.mkdir_p([File.join(project, ".git"), File.join(@root, "home")])
+    notice = ->(version, source = @src) { SkillEmbed.update_notice(source, tool_name: "examplelint", version:) }
+    Dir.chdir(project) do
+      assert_nil notice.call("v2")
+      cli("install", "--agent", "codex")
+      cli("install", "--agent", "codex", "--scope", "user")
+      assert_nil notice.call("v1", File.join(@root, "absent"))
+      assert_nil notice.call("v2")
+
+      File.binwrite(File.join(@probe, "new"), "new")
+      assert_equal "examplelint: installed skills are outdated, run: " \
+                   "examplelint skill install --scope project probe-skill && " \
+                   "examplelint skill install --scope user probe-skill", notice.call("v2")
+      assert_nil notice.call("v2", File.join(@root, "absent"))
+      cli("install", "--scope", "project", "probe-skill")
+      assert_equal "examplelint: installed skills are outdated, run: " \
+                   "examplelint skill install --scope user probe-skill", notice.call("v2")
+
+      File.binwrite(File.join(@root, "home/.codex/skills/probe-skill/a.md"), "edited")
+      assert_nil notice.call("v2")
+    end
+    Dir.chdir(File.join(@root, "home")) { assert_nil notice.call("v2") }
+  ensure
+    %w[HOME USERPROFILE CLAUDE_CONFIG_DIR].each { |key| ENV[key] = saved[key] }
   end
 
   def test_missing_package_files_are_reported
