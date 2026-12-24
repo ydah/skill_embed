@@ -20,11 +20,17 @@ jobs:
         with:
           ruby-version: '3.4'
           bundler-cache: true
-      - name: Verify tag against the gemspec
+      - name: Verify tag against the gemspec and changelog
         run: |
           bundle exec ruby -e '
             spec = Gem::Specification.load("skill_embed.gemspec")
             abort "Version mismatch" unless ENV.fetch("GITHUB_REF_NAME") == "v#{spec.version}"
+            notes = File.read("CHANGELOG.md")[/^## #{Regexp.escape(spec.version.to_s)} [^\n]*\n+(.*?)(?=^## |\z)/m, 1].to_s.strip
+            abort "No changelog entry" if notes.empty?
+            File.write(File.join(ENV.fetch("RUNNER_TEMP"), "notes.md"), notes)
           '
       - run: bundle exec rake
       - uses: rubygems/release-gem@v1
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+        env:
+          GH_TOKEN: ${{ github.token }}
