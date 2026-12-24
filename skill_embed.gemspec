@@ -2,7 +2,7 @@
 
 Gem::Specification.new do |spec|
   spec.name = "skill_embed"
-  spec.version = "0.1.0"
+  spec.version = "0.2.0"
   spec.authors = ["Yudai Takada"]
   spec.email = ["t.yudai92@gmail.com"]
   spec.summary = "Install agent skills shipped with a Ruby command"

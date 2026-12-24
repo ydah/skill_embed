@@ -7,7 +7,7 @@ Ship agent skills with a Ruby command. Requires Ruby 3.3 or newer and has no run
 Add the dependency to your command's gemspec and package each `skills/<name>/SKILL.md` with its resources.
 
 ```ruby
-spec.add_dependency "skill_embed", "~> 0.1.0"
+spec.add_dependency "skill_embed", "~> 0.2.0"
 spec.files += Dir["skills/**/*"].select { |path| File.file?(path) }
 ```
 
