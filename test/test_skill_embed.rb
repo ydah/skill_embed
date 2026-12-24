@@ -328,6 +328,38 @@ class SkillEmbedTest < Minitest::Test
     assert_includes custom("diff"), "unreadable\tunsupported file type: link"
   end
 
+  def test_diff_patch
+    custom("install")
+    refute_includes custom("diff", "--patch"), "@@"
+    File.binwrite(File.join(@copy, "SKILL.md"), File.binread(File.join(@copy, "SKILL.md")).sub("# Probe", "# 自分用"))
+    File.binwrite(File.join(@copy, "mine"), "\0binary")
+    File.delete(File.join(@copy, "b/c.md"))
+    out = custom("diff", "-p")
+    assert_includes out, "  update\tSKILL.md\n"
+    assert_includes out, "--- installed/SKILL.md\n+++ shipped/SKILL.md\n"
+    assert_includes out, "-# 自分用\n+# Probe\n"
+    assert_includes out, "+inside b\n"
+    assert_includes out, "Binary files installed/mine and /dev/null differ"
+    refute_includes out, "x-embedded"
+    custom("list", "--patch", status: 1)
+  end
+
+  def test_diff_patch_without_git
+    path = ENV["PATH"]
+    ENV["PATH"] = @root
+    _, err = capture_io { assert_equal 1, installer.intercept(["skill", "diff", "--patch", "--dir", @dest]) }
+    assert_includes err, "--patch needs git"
+  ensure
+    ENV["PATH"] = path
+  end
+
+  def test_unknown_names_list_the_choices
+    [%w[install nope], %w[show nope]].each do |args|
+      _, err = capture_io { assert_equal 1, installer.intercept(["skill", *args, "--dir", @dest]) }
+      assert_includes err, "available: probe-skill"
+    end
+  end
+
   def test_lazy_intercept
     options = {tool_name: "examplelint", version: "v1"}
     assert_nil SkillEmbed.intercept(["lib"], File.join(@root, "absent"), **options)

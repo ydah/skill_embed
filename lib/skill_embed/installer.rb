@@ -32,6 +32,7 @@ module SkillEmbed
       parser = option_parser(flags)
       parser.parse!(args)
       return help(parser) if flags[:help]
+      raise ArgumentError, "--patch needs diff" if flags[:patch] && command != "diff"
 
       run(command, args, flags, parser)
     rescue OptionParser::ParseError, ArgumentError, SystemCallError, IOError => e
@@ -56,6 +57,7 @@ module SkillEmbed
         opts.on("--dry-run", "Show actions without writing") { flags[:dry_run] = true }
         opts.on("-f", "--force", "Replace or remove modified and foreign copies") { flags[:force] = true }
         opts.on("--json", "Print list or check results as JSON") { flags[:json] = true }
+        opts.on("-p", "--patch", "Add line changes to diff, needs git") { flags[:patch] = true }
         opts.on("-h", "--help", "Show this help") { flags[:help] = true }
       end
     end
@@ -72,7 +74,7 @@ module SkillEmbed
       when "diff" then diff(args, flags)
       when "install" then apply(args, flags, install: true)
       when "remove", "uninstall" then apply(args, flags, install: false)
-      else raise ArgumentError, "unknown #{@command} subcommand #{command.inspect}"
+      else raise ArgumentError, "unknown #{@command} subcommand #{command.inspect}, see #{@tool} #{@command} help"
       end
     end
 
@@ -91,20 +93,24 @@ module SkillEmbed
     def show(name = nil, file = "SKILL.md", *extra)
       raise ArgumentError, "show needs a skill and at most one file" if name.nil? || !extra.empty?
 
-      skill = @skills.fetch(name) { raise ArgumentError, "unknown skill #{name.inspect}" }
+      skill = @skills.fetch(name) { unknown_skill(name) }
       data = skill.files.fetch(file) { raise ArgumentError, "no file #{file.inspect} in skill #{name}" }
       $stdout.binmode
       $stdout.write(data)
       0
     end
 
+    def unknown_skill(name)
+      raise ArgumentError, "unknown skill #{name.inspect}, available: #{@skills.keys.join(", ")}"
+    end
+
     def diff(names, flags)
       reject_json(flags)
-      survey(names, flags).each { |row| diff_row(row) }
+      survey(names, flags).each { |row| diff_row(row, flags[:patch]) }
       0
     end
 
-    def diff_row(row)
+    def diff_row(row, patch)
       puts [row.name, row.state, row.path].join("\t")
       shipped = @skills[row.name]&.files || {}
       installed = {}
@@ -119,6 +125,7 @@ module SkillEmbed
         change = change_for(file, shipped[file], installed[file]) || ("chmod" if wrong_mode.include?(file))
         puts "  #{change}\t#{file}" if change
       end
+      print patch_between(installed, shipped) if patch && row.state != "up-to-date"
     rescue SystemCallError, ArgumentError => e
       puts "  unreadable\t#{e.message}"
     end
@@ -128,6 +135,37 @@ module SkillEmbed
       return "delete" unless shipped
 
       "update" if content(file, shipped) != content(file, installed)
+    end
+
+    def patch_between(installed, shipped)
+      require "fileutils"
+      require "open3"
+      require "tmpdir"
+      Dir.mktmpdir do |dir|
+        {"installed" => installed, "shipped" => shipped}.each do |side, files|
+          Dir.mkdir(File.join(dir, side))
+          files.each do |file, data|
+            target = File.join(dir, side, file)
+            FileUtils.mkdir_p(File.dirname(target))
+            File.binwrite(target, content(file, data))
+          end
+        end
+        git_diff(dir)
+      end
+    end
+
+    # Git exits with 1 when the directories differ. User settings must not change the output.
+    def git_diff(dir)
+      out, err, status = Open3.capture3(
+        {"GIT_DIR" => nil, "GIT_WORK_TREE" => nil},
+        "git", "-c", "core.autocrlf=false", "-c", "core.quotePath=false", "diff", "--no-index", "--no-color",
+        "--no-ext-diff", "--no-textconv", "--no-renames", "--no-prefix", "installed", "shipped", chdir: dir, binmode: true
+      )
+      raise IOError, "git diff failed: #{err.strip}" unless [0, 1].include?(status.exitstatus)
+
+      out.force_encoding(Encoding::UTF_8)
+    rescue Errno::ENOENT
+      raise IOError, "--patch needs git"
     end
 
     def content(file, data)
@@ -214,7 +252,7 @@ module SkillEmbed
       targets = Targets.new(**flags.slice(:agents, :scope, :dir))
       rows = targets.dirs.flat_map { |dir| shipped_rows(dir, names) + orphaned_rows(dir, names) }
       unknown = names - rows.map(&:name)
-      raise ArgumentError, "unknown skill #{unknown.first.inspect}" unless unknown.empty?
+      unknown_skill(unknown.first) unless unknown.empty?
 
       puts "Project root: #{targets.root}\n\n" if targets.root && !flags[:json]
       rows
