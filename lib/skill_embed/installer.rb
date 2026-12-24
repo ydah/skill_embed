@@ -386,18 +386,24 @@ module SkillEmbed
       FileUtils.remove_entry(backup, true) if moved
     end
 
-    # Keeps parallel runs from swapping the same skill at once. Windows cannot open a directory to lock it.
+    # Keeps parallel runs from swapping the same skill at once.
     def locked(path)
-      return yield if WINDOWS
-
-      File.open(File.dirname(path)) do |dir|
+      open_lock(File.dirname(path)) do |lock|
         begin
-          dir.flock(File::LOCK_EX)
+          lock.flock(File::LOCK_EX)
         rescue SystemCallError
           nil # Some network file systems have no locks.
         end
         yield
       end
+    end
+
+    # Windows cannot open a directory, and a lock file next to the skills would be clutter.
+    def open_lock(dir, &block)
+      return File.open(dir, &block) unless WINDOWS
+
+      name = "skill_embed-#{Digest::SHA256.hexdigest(File.realpath(dir).downcase)}.lock"
+      File.open(File.join(Dir.tmpdir, name), File::RDWR | File::CREAT, &block)
     end
 
     def present?(path)

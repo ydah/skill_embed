@@ -259,6 +259,32 @@ class SkillEmbedTest < Minitest::Test
     assert_path_exists File.join(project, "出力/日本/SKILL.md")
   end
 
+  def test_parallel_runs
+    script = <<~RUBY
+      $stdout.sync = true
+      puts "ready"
+      $stdin.gets
+      codes = Array.new(15) do
+        SkillEmbed.intercept(ARGV, "source", tool_name: "examplelint", version: "v1")
+      end
+      exit codes.sum
+    RUBY
+    %w[install uninstall].each do |command|
+      runs = Array.new(4) do
+        Open3.popen2e(RbConfig.ruby, "-r", File.expand_path("../lib/skill_embed", __dir__),
+                      "-e", script, "skill", command, "--force", "--dir", "dest", chdir: @root)
+      end
+      runs.each { |_, out, _| assert_equal "ready\n", out.gets }
+      runs.each { |input, _, _| input.puts }
+      runs.each do |input, out, thread|
+        text = out.read
+        assert thread.value.success?, text
+        [input, out].each(&:close)
+      end
+      assert_equal command == "install" ? ["probe-skill"] : [], Dir.children(@dest)
+    end
+  end
+
   def test_works_without_rubygems
     script = 'exit SkillEmbed.intercept(ARGV, "source", tool_name: "examplelint", version: "v1")'
     %w[install check diff uninstall].each do |command|
