@@ -375,9 +375,9 @@ module SkillEmbed
     def replace(stage, path)
       backup = "#{stage}.old"
       moved = present?(path)
-      File.rename(path, backup) if moved
+      rename(path, backup) if moved
       begin
-        File.rename(stage, path)
+        rename(stage, path)
       rescue SystemCallError => e
         restore(backup, path, e) if moved
         raise
@@ -406,12 +406,23 @@ module SkillEmbed
       File.open(File.join(Dir.tmpdir, name), File::RDWR | File::CREAT, &block)
     end
 
+    # Windows refuses to rename a directory while another process reads its files, and reports EACCES or EXDEV.
+    def rename(from, to)
+      attempts ||= 0
+      File.rename(from, to)
+    rescue Errno::EACCES, Errno::EXDEV
+      raise if !WINDOWS || (attempts += 1) > 20
+
+      sleep 0.05
+      retry
+    end
+
     def present?(path)
       File.exist?(path) || File.symlink?(path)
     end
 
     def restore(backup, path, cause)
-      File.rename(backup, path)
+      rename(backup, path)
     rescue SystemCallError
       raise IOError, "#{cause.message} (your old copy is kept at #{backup})"
     end
